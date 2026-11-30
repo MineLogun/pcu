@@ -1,0 +1,433 @@
+<!DOCTYPE html>
+<html lang="ko">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IM+Fell+English&display=swap">
+    <title>...</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            user-select: none;
+        }
+
+        body {
+            background-color: #000000;
+            color: #ffffff;
+            font-family: 'IM Fell English', 'Malgun Gothic', serif;
+            width: 100vw;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            overflow: hidden;
+        }
+
+        #stage-wrapper {
+            position: relative;
+            width: 800px;
+            height: 520px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        /* 상단 어둠 속에서 조용히 내려다보는 '주'의 시선 */
+        #watcher-gaze {
+            position: absolute;
+            top: 24px;
+            left: 50%;
+            transform: translateX(-50%) scale(0.7);
+            width: 230px;
+            height: 140px;
+            object-fit: contain;
+            mix-blend-mode: lighten;
+            opacity: 0.04;
+            filter: contrast(1.3) brightness(0.8);
+            pointer-events: none;
+            transition: opacity 1.2s ease, transform 1.2s ease;
+            z-index: 5;
+        }
+
+        canvas {
+            display: block;
+            background-color: #000000;
+        }
+
+        /* 하단 심리 독백 영역 */
+        #monologue-box {
+            position: absolute;
+            bottom: 36px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 86%;
+            text-align: center;
+            z-index: 10;
+            pointer-events: none;
+        }
+
+        #speaker-label {
+            font-size: 14px;
+            letter-spacing: 3px;
+            font-weight: bold;
+            height: 20px;
+            margin-bottom: 6px;
+        }
+
+        #monologue-text {
+            font-size: 18px;
+            line-height: 1.65;
+            letter-spacing: 0.5px;
+            color: #b8b8b8;
+            min-height: 58px;
+            white-space: pre-line;
+            text-shadow: 0 0 12px rgba(0, 0, 0, 0.95);
+            transition: opacity 0.4s ease;
+        }
+
+        #action-hint {
+            margin-top: 8px;
+            font-size: 12px;
+            color: #3d3d3d;
+            letter-spacing: 2px;
+        }
+    </style>
+</head>
+
+<body oncontextmenu="return false;">
+
+    <div id="stage-wrapper">
+        <img id="watcher-gaze" src="FAIL/YEE.jpg" alt="">
+        <canvas id="gameCanvas" width="800" height="520"></canvas>
+
+        <div id="monologue-box">
+            <div id="speaker-label"></div>
+            <div id="monologue-text">아무도 너를 재판정에 세우지 않았다.</div>
+            <div id="action-hint">[ → : 나아가기 ]</div>
+        </div>
+    </div>
+
+    <script>
+        const NEXT_SHRINE_PAGE = "stage_8.html"; // 다음 스테이지 경로
+
+        const canvas = document.getElementById("gameCanvas");
+        const ctx = canvas.getContext("2d");
+
+        const gazeImg = document.getElementById("watcher-gaze");
+        const speakerLabel = document.getElementById("speaker-label");
+        const monologueText = document.getElementById("monologue-text");
+        const actionHint = document.getElementById("action-hint");
+
+        gazeImg.onerror = () => { gazeImg.style.display = "none"; };
+
+        const WORLD_LENGTH = 3200;
+        const FLOOR_Y = 305;
+        const GATE_X = 2960; // 끝자락의 눈부신 백색 문턱
+
+        // 진 (플레이어)
+        const jin = {
+            x: 110,
+            y: FLOOR_Y,
+            size: 22,
+            speed: 1.75
+        };
+
+        let cameraX = 0;
+        let frameTick = 0;
+        let idleFrames = 0;
+        let isEnding = false;
+        let whiteFade = 0;
+        let blackFade = 0;
+
+        // 길 위를 내려다보는 침묵의 석주(증인)들
+        const pillars = [
+            { x: 520, height: 190, seen: false },
+            { x: 960, height: 210, seen: false },
+            { x: 1420, height: 225, seen: false },
+            { x: 1880, height: 240, seen: false },
+            { x: 2340, height: 255, seen: false }
+        ];
+
+        // 멈추지 않고 걸으면서 스쳐 지나가는 문장들
+        const triggers = [
+            {
+                x: 480,
+                passed: false,
+                speaker: "주",
+                text: "그렇다고, 네놈의 죄가 용서되지는 않는다."
+            },
+            {
+                x: 980,
+                passed: false,
+                speaker: "",
+                text: "거대한 석주들이 침묵 속에서 내려다본다.\n비난도, 위로도 없는 완벽한 무관심."
+            },
+            {
+                x: 1480,
+                passed: false,
+                speaker: "주",
+                text: "돌을 던지는 건 너 뿐만이 아니다.\n네가 주워 든 돌을, 세상 모든 사람들이 던지게 되겠지."
+            },
+            {
+                x: 1980,
+                passed: false,
+                speaker: "진",
+                text: "...그렇게 |고통|속에서, 울부짖고 있겠지."
+            },
+            {
+                x: 2450,
+                passed: false,
+                speaker: "주",
+                text: "눈부신 빛 아래에서는 그림자마저 숨을 곳이 없다.\n걸어 들어가라, 진."
+            }
+        ];
+
+        let textTimer = 0;
+
+        // 성당처럼 고요하게 울리는 저음 앰비언스 오디오
+        let audioCtx = null;
+        let masterGain = null;
+
+        function initAmbientAudio() {
+            if (audioCtx) {
+                if (audioCtx.state === "suspended") audioCtx.resume();
+                return;
+            }
+            const AudioContext = window.AudioContext || window.webkitAudioContext;
+            audioCtx = new AudioContext();
+
+            masterGain = audioCtx.createGain();
+            masterGain.gain.value = 0.32;
+            masterGain.connect(audioCtx.destination);
+
+            // 낮고 맑은 성가 드론 (C2 + G2)
+            [65.41, 98.00].forEach((freq) => {
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                osc.type = "sine";
+                osc.frequency.value = freq;
+                gain.gain.value = 0.14;
+                osc.connect(gain);
+                gain.connect(masterGain);
+                osc.start();
+            });
+        }
+
+        function playBellNote(freq = 392.00) {
+            if (!audioCtx || isEnding) return;
+            const now = audioCtx.currentTime;
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = "sine";
+            osc.frequency.setValueAtTime(freq, now);
+
+            gain.gain.setValueAtTime(0.0001, now);
+            gain.gain.linearRampToValueAtTime(0.11, now + 0.35);
+            gain.gain.exponentialRampToValueAtTime(0.0001, now + 2.8);
+
+            osc.connect(gain);
+            gain.connect(masterGain);
+            osc.start(now);
+            osc.stop(now + 2.9);
+        }
+
+        const keys = {};
+        document.addEventListener("keydown", (e) => {
+            initAmbientAudio();
+            keys[e.key] = true;
+            if (e.key.startsWith("Arrow") || e.code === "Space") e.preventDefault();
+        });
+        document.addEventListener("keyup", (e) => {
+            keys[e.key] = false;
+        });
+
+        function setMonologue(speaker, text, duration = 340) {
+            if (speaker === "주") {
+                speakerLabel.innerText = "주";
+                speakerLabel.style.color = "#ff2a2a";
+                monologueText.style.color = "#ff7070";
+            } else if (speaker === "진") {
+                speakerLabel.innerText = "진";
+                speakerLabel.style.color = "#66b3ff";
+                monologueText.style.color = "#e6f2ff";
+            } else {
+                speakerLabel.innerText = "";
+                monologueText.style.color = "#9e9e9e";
+            }
+            monologueText.innerText = text;
+            textTimer = duration;
+        }
+
+        function update() {
+            frameTick++;
+
+            let isMoving = false;
+            if (!isEnding) {
+                if (keys["ArrowLeft"]) {
+                    jin.x -= jin.speed * 0.7;
+                    isMoving = true;
+                }
+                if (keys["ArrowRight"]) {
+                    jin.x += jin.speed;
+                    isMoving = true;
+                }
+                jin.x = Math.max(70, Math.min(GATE_X + 20, jin.x));
+            }
+
+            // 오래 멈춰 서 있으면 양심이 속삭임
+            if (!isMoving && !isEnding && jin.x > 160 && jin.x < GATE_X - 120) {
+                idleFrames++;
+                if (idleFrames === 210) {
+                    setMonologue("주", "멈춰 선다고 해서 과거가 지워지지는 않아.", 240);
+                }
+            } else {
+                idleFrames = 0;
+            }
+
+            // 카메라 부드럽게 추적
+            const targetCam = jin.x - 230;
+            cameraX = Math.max(0, Math.min(targetCam, WORLD_LENGTH - canvas.width));
+
+            // 진행도에 따라 상단 '주'의 시선이 서서히 윤곽을 드러냄
+            const progress = Math.min(1, jin.x / GATE_X);
+            gazeImg.style.opacity = (0.04 + progress * 0.45).toFixed(2);
+            gazeImg.style.transform = `translateX(-50%) scale(${(0.7 + progress * 0.35).toFixed(2)})`;
+
+            // 석주(증인) 활성화 체크
+            for (let p of pillars) {
+                if (!p.seen && jin.x >= p.x - 60) {
+                    p.seen = true;
+                }
+            }
+
+            // 대사 트리거 체크
+            for (let t of triggers) {
+                if (!t.passed && jin.x >= t.x) {
+                    t.passed = true;
+                    setMonologue(t.speaker, t.text, 360);
+                    playBellNote(t.speaker === "주" ? 329.63 : 392.00);
+                }
+            }
+
+            if (textTimer > 0) {
+                textTimer--;
+                if (textTimer === 0 && !isEnding) {
+                    speakerLabel.innerText = "";
+                    monologueText.innerText = "";
+                }
+            }
+
+            // 끝자락의 눈부신 백색 문턱에 도달했을 때
+            if (!isEnding && jin.x >= GATE_X - 10) {
+                isEnding = true;
+                speakerLabel.innerText = "";
+                monologueText.style.color = "#111111";
+                monologueText.innerText = "빛 속으로 걸어 들어간다.";
+                actionHint.innerText = "";
+
+                if (masterGain) {
+                    masterGain.gain.linearRampToValueAtTime(0, audioCtx.currentTime + 2.2);
+                }
+
+                setTimeout(() => {
+                    window.location.href = NEXT_SHRINE_PAGE;
+                }, 2600);
+            }
+
+            if (isEnding) {
+                whiteFade = Math.min(1, whiteFade + 0.025);
+                if (whiteFade >= 1) {
+                    blackFade = Math.min(1, blackFade + 0.03);
+                }
+            }
+        }
+
+        function drawScene() {
+            const progress = Math.min(1, jin.x / GATE_X);
+
+            // 1. 침묵의 석주(증인들) 렌더링
+            for (let p of pillars) {
+                const sx = p.x - cameraX;
+                if (sx < -80 || sx > canvas.width + 80) continue;
+
+                const pillarTop = FLOOR_Y + 14 - p.height;
+
+                // 기둥 본체 (어둠 속에서 희미하게 서 있는 창백한 돌기둥)
+                const grad = ctx.createLinearGradient(0, pillarTop, 0, FLOOR_Y + 14);
+                grad.addColorStop(0, "rgba(255, 255, 255, 0.01)");
+                grad.addColorStop(1, p.seen ? "rgba(210, 220, 235, 0.16)" : "rgba(255, 255, 255, 0.06)");
+
+                ctx.fillStyle = grad;
+                ctx.fillRect(sx - 18, pillarTop, 36, p.height);
+
+                // 진이 지나간 기둥에는 붉고 차가운 시선(점)이 켜져 등을 바라봄
+                if (p.seen) {
+                    ctx.fillStyle = "rgba(255, 60, 60, 0.65)";
+                    ctx.fillRect(sx - 6, pillarTop + 55, 3, 3);
+                    ctx.fillRect(sx + 3, pillarTop + 55, 3, 3);
+                }
+            }
+
+            // 2. 끝자락의 신성한 백색 빛 (문턱)
+            const gateDrawX = GATE_X - cameraX;
+            if (gateDrawX < canvas.width + 260) {
+                const glow = ctx.createRadialGradient(gateDrawX + 20, FLOOR_Y - 30, 5, gateDrawX + 20, FLOOR_Y - 30, 240);
+                glow.addColorStop(0, "rgba(255, 255, 255, 0.95)");
+                glow.addColorStop(0.35, "rgba(215, 230, 255, 0.25)");
+                glow.addColorStop(1, "rgba(0, 0, 0, 0)");
+
+                ctx.fillStyle = glow;
+                ctx.fillRect(gateDrawX - 220, FLOOR_Y - 270, 480, 420);
+
+                // 순백의 문 본체
+                ctx.fillStyle = "#ffffff";
+                ctx.fillRect(gateDrawX, FLOOR_Y - 86, 42, 100);
+            }
+
+            // 3. 길 바닥 (어둠에서 시작해 끝으로 갈수록 하얗게 밝아지는 외길)
+            const pathStart = 40 - cameraX;
+            const pathWidth = GATE_X + 40;
+            const floorGrad = ctx.createLinearGradient(pathStart, 0, pathStart + pathWidth, 0);
+            floorGrad.addColorStop(0, "#14161a");
+            floorGrad.addColorStop(0.7, "#3a4252");
+            floorGrad.addColorStop(1, "#ffffff");
+
+            ctx.fillStyle = floorGrad;
+            ctx.fillRect(pathStart, FLOOR_Y + 14, pathWidth, 4);
+
+            // 4. 진 (플레이어)
+            const jinDrawX = jin.x - cameraX;
+            ctx.fillStyle = "#66b3ff";
+            ctx.fillRect(jinDrawX - jin.size / 2, jin.y - 8, jin.size, jin.size);
+
+            ctx.fillStyle = "#ffffff";
+            ctx.fillRect(jinDrawX - 5, jin.y - 2, 3, 3);
+            ctx.fillRect(jinDrawX + 4, jin.y - 2, 3, 3);
+
+            // 5. 문턱 진입 시 눈부신 백색 섬광 -> 어둠으로 전환
+            if (whiteFade > 0) {
+                ctx.fillStyle = `rgba(255, 255, 255, ${whiteFade})`;
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+            }
+            if (blackFade > 0) {
+                ctx.fillStyle = `rgba(0, 0, 0, ${blackFade})`;
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+            }
+        }
+
+        function loop() {
+            update();
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            drawScene();
+            requestAnimationFrame(loop);
+        }
+
+        loop();
+    </script>
+</body>
+
+</html>

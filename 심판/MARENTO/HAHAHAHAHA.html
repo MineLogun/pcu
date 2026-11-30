@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <!-- corlapideum 계열의 고전 ARG 세리프 폰트 로드 -->
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IM+Fell+English&display=swap">
+    <title>...</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            user-select: none;
+        }
+
+        body {
+            background-color: #000000;
+            width: 100vw;
+            height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            overflow: hidden;
+        }
+
+        /* 1. 초기 대사: 가장 강렬한 핏빛 적색 */
+        #intro-text {
+            font-size: 24px;
+            color: #ff0000;
+            text-shadow: 0 0 8px rgba(255, 0, 0, 0.45);
+            letter-spacing: 1.5px;
+            text-align: center;
+        }
+
+        /* 2. 5초 뒤 등장하는 오염 텍스트: 어둡고 탁한 검붉은 톤 */
+        #zalgo-text {
+            display: none;
+            font-size: 50px;
+            font-weight: normal;
+            color: #520000;
+            text-shadow: 0 0 10px rgba(82, 0, 0, 0.55);
+            letter-spacing: -1px;
+            text-align: center;
+            animation: cor-flicker 2.8s infinite;
+            font-family: 'IM Fell English', 'Times New Roman', Times, serif;
+        }
+
+        /* 어두운 색조 기준의 불규칙 명멸 효과 */
+        @keyframes cor-flicker {
+            0%, 18%, 22%, 25%, 53%, 57%, 100% {
+                opacity: 0.9;
+                color: #520000;
+                text-shadow: 0 0 10px rgba(82, 0, 0, 0.5);
+            }
+            20%, 24%, 55% {
+                opacity: 0.04;
+                text-shadow: none;
+            }
+            70% {
+                opacity: 0.35;
+                color: #2e0000;
+            }
+            72% {
+                opacity: 1;
+                color: #7a0000;
+                text-shadow: 0 0 14px rgba(122, 0, 0, 0.75);
+            }
+            74% {
+                opacity: 0.08;
+            }
+        }
+
+        /* 3. HAHAHA 등장 5초 뒤 하단에 떠오르는 돌아가기 링크 */
+        #return-btn {
+            display: none;
+            opacity: 0;
+            position: fixed;
+            bottom: 90px;
+            left: 50%;
+            transform: translateX(-50%);
+            font-size: 18px;
+            letter-spacing: 3px;
+            color: #4d0000;
+            text-decoration: none;
+            cursor: pointer;
+            transition: opacity 2s ease, color 0.3s ease, text-shadow 0.3s ease;
+        }
+
+        #return-btn:hover {
+            color: #990000;
+            text-shadow: 0 0 10px rgba(153, 0, 0, 0.7);
+        }
+    </style>
+</head>
+<body oncontextmenu="return false;">
+
+    <div id="intro-text">분명 너라면 더 잘할 수 있을텐데.</div>
+    <div id="zalgo-text">Ḥ̴̢̛̙̭͕̰̞̱̻͓͑̾̀͘͝à̷̡̢̻̫̯͖̩̙̲̍̑̈́͆͘͝H̷̨̻̙̭̯̱̦̗̿̋̈́̈́̊͜͝ā̴̧̠̲̭̗͎̮͔̣͑̈́͛̚H̶̛̥̯̻͓̳̗̪̓͑͋͜͜A̷̜̤͉̭̰̤̐̊̅̈́̑̀͝</div>
+
+    <!-- 배경 오디오 (폴더 위치나 확장자가 다르면 src 경로만 수정) -->
+    <audio id="fail-bgm" src="/MARENTO/FAIL/FAIL.mp3" loop preload="auto"></audio>
+
+    <!-- 돌아갈 메인 게임 HTML 파일명 -->
+    <a id="return-btn" href="/Lobby.html">돌아가기</a>
+
+    <script>
+        // 실패 횟수 누적 기록 (메인 게임 시야 축소 연동용)
+        let failCount = parseInt(localStorage.getItem("failCount") || "0", 10) + 1;
+        localStorage.setItem("failCount", failCount);
+
+        // 브라우저 뒤로 가기 차단
+        history.pushState(null, null, location.href);
+        window.onpopstate = function () {
+            history.go(1);
+        };
+
+        const introText = document.getElementById("intro-text");
+        const zalgoText = document.getElementById("zalgo-text");
+        const returnBtn = document.getElementById("return-btn");
+        const failBgm = document.getElementById("fail-bgm");
+
+        let isLaughStarted = false;
+
+        function playFailAudio() {
+            failBgm.volume = 0.85;
+            failBgm.play().catch(() => {
+                // 브라우저 자동재생 정책으로 차단된 경우 첫 클릭/키 입력 시 즉시 재생
+                const unlockAudio = () => {
+                    if (isLaughStarted) failBgm.play();
+                    document.removeEventListener("click", unlockAudio);
+                    document.removeEventListener("keydown", unlockAudio);
+                };
+                document.addEventListener("click", unlockAudio);
+                document.addEventListener("keydown", unlockAudio);
+            });
+        }
+
+        // 1. 5초 뒤 초기 대사를 지우고 어두운 점멸 텍스트 + FAIL 음악 재생
+        setTimeout(() => {
+            isLaughStarted = true;
+            introText.style.display = "none";
+            zalgoText.style.display = "block";
+            document.title = "Ḥ̴̢à̷̡H̷̨ā̴̧H̶̛A̷̜";
+            playFailAudio();
+
+            // 2. HAHAHA 출력 후 5초 뒤 하단 돌아가기 버튼 서서히 등장
+            setTimeout(() => {
+                returnBtn.style.display = "block";
+                setTimeout(() => {
+                    returnBtn.style.opacity = "1";
+                }, 50);
+            }, 5000);
+
+        }, 5000);
+    </script>
+</body>
+</html>

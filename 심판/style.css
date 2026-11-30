@@ -1,0 +1,51 @@
+body{
+    background-image: url(media/rain.gif);
+    background-attachment: fixed;
+    text-align: center;
+}
+
+a{
+    display: inline-block;
+    text-decoration: none;
+    color: blue;
+    padding: 10px 10px;
+}
+
+/*==================MARENTO==================*/
+
+.MARENTO{
+    color: red;
+    text-shadow: 1px 1px rgb(119, 0, 0),
+    0px 0px 2px red;
+}
+
+.MARENTO a{
+    text-decoration: none;
+    color: inherit;
+}
+.MARENTO p{
+    transition: opacity 0.3s;
+    opacity: 0;
+}
+.MARENTO p:hover{
+    opacity: 100;
+}
+
+.chance{
+    color: rgb(85, 85, 85);
+    position: absolute;
+}
+
+#hint a{
+    text-decoration: none;
+    color: black;
+}
+a{
+    text-decoration: none;
+    color: blue;
+}
+
+.MARENTO > p{
+    display: inline-block;
+    margin: 5px;
+}

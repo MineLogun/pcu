@@ -1,0 +1,597 @@
+<!DOCTYPE html>
+<html lang="ko">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IM+Fell+English&display=swap">
+    <title>SHRINE</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            user-select: none;
+        }
+
+        body {
+            margin: 0;
+            height: 100vh;
+            background-color: #000000;
+            color: #ffffff;
+            font-family: 'IM Fell English', 'Malgun Gothic', serif;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            overflow: hidden;
+        }
+
+        #game-wrapper {
+            position: relative;
+            width: 640px;
+            height: 480px;
+        }
+
+        canvas {
+            display: block;
+            background-color: #000000;
+            border: 1px solid #141418;
+        }
+
+        /* 우측 하단 배지 획득 연출 */
+        #badge-toast {
+            display: none;
+            position: absolute;
+            right: 16px;
+            bottom: 20px;
+            width: 250px;
+            background-color: rgba(25, 27, 29, 0.95);
+            border: 1px solid #393b3d;
+            border-radius: 6px;
+            padding: 10px 14px;
+            font-family: 'Segoe UI', Arial, sans-serif;
+            color: #ffffff;
+            box-shadow: 0 4px 15px rgba(0, 0, 0, 0.9);
+            z-index: 20;
+            animation: slide-in 0.35s ease-out;
+        }
+
+        @keyframes slide-in {
+            from { transform: translateX(30px); opacity: 0; }
+            to { transform: translateX(0); opacity: 1; }
+        }
+
+        #badge-toast .badge-title {
+            font-size: 13px;
+            font-weight: bold;
+            color: #ffffff;
+            margin-bottom: 3px;
+        }
+
+        #badge-toast .badge-desc {
+            font-size: 11px;
+            color: #bdbebe;
+        }
+
+        /* 가짜 로블록스 강제 추방(Disconnected) 모달 */
+        #fake-disconnect {
+            display: none;
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 410px;
+            background-color: #232527;
+            color: #ffffff;
+            border-radius: 6px;
+            box-shadow: 0 12px 35px rgba(0, 0, 0, 0.95);
+            font-family: 'Segoe UI', Arial, sans-serif;
+            text-align: center;
+            z-index: 50;
+            overflow: hidden;
+        }
+
+        #fake-disconnect .modal-header {
+            padding: 14px;
+            font-size: 18px;
+            font-weight: bold;
+            border-bottom: 1px solid #393b3d;
+        }
+
+        #fake-disconnect .modal-body {
+            padding: 20px 22px;
+            font-size: 13.5px;
+            color: #d4d4d4;
+            line-height: 1.65;
+        }
+
+        #fake-disconnect .binary-code {
+            display: block;
+            margin-top: 8px;
+            font-family: monospace;
+            font-size: 12px;
+            color: #ffffff;
+            letter-spacing: 0.5px;
+        }
+
+        #fake-disconnect .modal-footer {
+            padding: 12px;
+            background-color: #191b1d;
+        }
+
+        #fake-disconnect button {
+            background-color: #ffffff;
+            color: #191b1d;
+            border: none;
+            border-radius: 4px;
+            padding: 8px 42px;
+            font-size: 14px;
+            font-weight: bold;
+            cursor: pointer;
+        }
+
+        #fake-disconnect button:hover {
+            background-color: #dcdcdc;
+        }
+    </style>
+</head>
+
+    <div id="game-wrapper">
+        <canvas id="gameCanvas" width="640" height="480"></canvas>
+
+        <!-- 유물 접촉 시 우측 하단 배지 팝업 -->
+        <div id="badge-toast">
+            <div class="badge-title">Achivement Awarded</div>
+            <div class="badge-desc">You won Joo's "Artifact of the Hatred" award!</div>
+        </div>
+
+        <!-- 마지막 강제 추방 팝업 -->
+        <div id="fake-disconnect">
+            <div class="modal-header">Disconnected</div>
+            <div class="modal-body">
+                You have been kicked by this experience or its moderators.<br>
+                Moderation message:<br><br>
+                Darkness shall become one with your heart.<br>
+                AND "STILLHEART" IN YOUR PAIN.
+                <span class="binary-code">01110011 01110100 01101111 01101110 01100101 01101000</span>
+            </div>
+            <div class="modal-footer">
+                <button id="leave-btn">Leave</button>
+            </div>
+        </div>
+    </div>
+    <script>
+        const NEXT_PAGE = "/Lobby.html";
+
+        const canvas = document.getElementById("gameCanvas");
+        const ctx = canvas.getContext("2d");
+
+        // 맵 설정
+        // 맵 설정: 칠흑 같은 공허 위의 좁은 외길 (총 길이 2600px)
+        const WORLD_WIDTH = 5000;
+        const BRIDGE_TOP = 195;
+        const BRIDGE_HEIGHT = 90;
+        const SHRINE_X = 4720; // 끝자락 신전 문 위치
+
+        const player = {
+            x: 90,
+            y: 227,
+            width: 24,
+            height: 24,
+            speed: 1.4
+        };
+
+        let cameraX = 0;
+        let frameTick = 0;
+
+        // 연출 단계 (0: 접근, 1: 문 소등 및 유물 출현, 2: 획득 및 추방)
+        let phase = 0;
+        let shrineLightAlpha = 1.0;
+        let swordTaken = false;
+        let screenBlackout = 0;
+
+        // 경고 문구 간격 확장 예시 (4720 기준)
+        const warnings = [
+            { x: 400, text: "어떤 것들은 덮어둔 채로 두는 편이 낫다.", triggered: false },
+            { x: 1450, text: "모든 진실이 파헤쳐질 필요는 없다.", triggered: false },
+            { x: 2600, text: "어둠은 모든 것을 집어삼킨다.", triggered: false },
+            { x: 3750, text: "...그것을 쥔 자마저도.", triggered: false }
+        ];
+
+// 공허 속 시선(abyssEyes) 배치 확장 예시
+        const abyssEyes = [
+            { x: 950, y: 110, size: 3 },
+            { x: 1950, y: 365, size: 3.5 },
+            { x: 3000, y: 95, size: 4 },
+            { x: 4050, y: 380, size: 4.5 }
+        ];
+
+        let fullText = "";
+        let visibleChars = 0;
+        let textHoldTimer = 0;
+        let typeCounter = 0;
+
+        // ==========================================
+        // Web Audio API: 고음량 심연 바람 + 단조 신전 멜로디
+        // ==========================================
+        let audioCtx = null;
+        let masterGain = null;
+        let melodyInterval = null;
+
+        function initHorrorAudio() {
+            if (audioCtx) {
+                if (audioCtx.state === "suspended") audioCtx.resume();
+                return;
+            }
+            const AudioContext = window.AudioContext || window.webkitAudioContext;
+            audioCtx = new AudioContext();
+
+            // 전체 음량 마스터 컨트롤러 (음량 대폭 상향)
+            masterGain = audioCtx.createGain();
+            masterGain.gain.value = 0.85;
+            masterGain.connect(audioCtx.destination);
+
+            // 1. 깊고 웅웅거리는 심연의 바람 소리 (Lowpass 필터로 저음역 보존)
+            const bufferSize = audioCtx.sampleRate * 3;
+            const noiseBuffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+            const output = noiseBuffer.getChannelData(0);
+            for (let i = 0; i < bufferSize; i++) {
+                output[i] = Math.random() * 2 - 1;
+            }
+
+            const whiteNoise = audioCtx.createBufferSource();
+            whiteNoise.buffer = noiseBuffer;
+            whiteNoise.loop = true;
+
+            const windFilter = audioCtx.createBiquadFilter();
+            windFilter.type = "lowpass";
+            windFilter.frequency.value = 240; // 240Hz 이하의 묵직한 바람 소리 통과
+            windFilter.Q.value = 3.5;
+
+            const windGain = audioCtx.createGain();
+            windGain.gain.value = 0.45;
+
+            whiteNoise.connect(windFilter);
+            windFilter.connect(windGain);
+            windGain.connect(masterGain);
+            whiteNoise.start();
+
+            // 2. 바닥에 깔리는 불길한 저음 드론 (D1 + A1 화음)
+            [36.71, 55.0].forEach((freq) => {
+                const droneOsc = audioCtx.createOscillator();
+                const droneGain = audioCtx.createGain();
+                droneOsc.type = "triangle";
+                droneOsc.frequency.value = freq;
+                droneGain.gain.value = 0.16;
+
+                droneOsc.connect(droneGain);
+                droneGain.connect(masterGain);
+                droneOsc.start();
+            });
+
+            // 3. 어두운 신전 멜로디 루프 (느리고 공허하게 울리는 단조/반음계 선율)
+            // D3 -> A2 -> Bb2 -> E3 -> D3 -> C#3 -> A2 -> Bb2
+            const shrineMelody = [146.83, 110.00, 116.54, 164.81, 146.83, 138.59, 110.00, 116.54];
+            let noteIndex = 0;
+
+            function playMelodyNote() {
+                if (!audioCtx || phase >= 2) return;
+                const now = audioCtx.currentTime;
+                const freq = shrineMelody[noteIndex % shrineMelody.length];
+                noteIndex++;
+
+                // 메인 신스 음 + 1옥타브 위 희미한 잔향 레이어
+                [1, 2].forEach((harmonic, idx) => {
+                    const osc = audioCtx.createOscillator();
+                    const noteGain = audioCtx.createGain();
+                    const filter = audioCtx.createBiquadFilter();
+
+                    osc.type = idx === 0 ? "sine" : "triangle";
+                    // 미세한 디튠(음정 흔들림)으로 오래된 테이프/공포 게임 느낌 부여
+                    osc.frequency.setValueAtTime(freq * harmonic, now);
+                    osc.frequency.linearRampToValueAtTime(freq * harmonic * 0.994, now + 2.4);
+
+                    filter.type = "lowpass";
+                    filter.frequency.value = 650;
+
+                    const peakVol = idx === 0 ? 0.24 : 0.06;
+                    noteGain.gain.setValueAtTime(0.0001, now);
+                    noteGain.gain.linearRampToValueAtTime(peakVol, now + 0.45); // 부드럽게 떠오름
+                    noteGain.gain.exponentialRampToValueAtTime(0.0001, now + 2.6); // 길게 사라짐
+
+                    osc.connect(filter);
+                    filter.connect(noteGain);
+                    noteGain.connect(masterGain);
+
+                    osc.start(now);
+                    osc.stop(now + 2.7);
+                });
+            }
+
+            playMelodyNote();
+            melodyInterval = setInterval(playMelodyNote, 2400); // 2.4초마다 한 음씩 느리게 연주
+        }
+
+        function playTypeTick() {
+            if (!audioCtx || phase >= 2) return;
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = "triangle";
+            osc.frequency.value = 175 + Math.random() * 40;
+            gain.gain.setValueAtTime(0.09, audioCtx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.05);
+            osc.connect(gain);
+            gain.connect(masterGain);
+            osc.start();
+            osc.stop(audioCtx.currentTime + 0.05);
+        }
+
+        function playArtifactImpact() {
+            if (!audioCtx) return;
+            if (melodyInterval) clearInterval(melodyInterval);
+
+            // 유물 접촉 시 차갑고 날카로운 공명음
+            const osc = audioCtx.createOscillator();
+            const chimeGain = audioCtx.createGain();
+            osc.type = "sine";
+            osc.frequency.setValueAtTime(880, audioCtx.currentTime);
+            osc.frequency.exponentialRampToValueAtTime(220, audioCtx.currentTime + 0.8);
+
+            chimeGain.gain.setValueAtTime(0.32, audioCtx.currentTime);
+            chimeGain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.85);
+
+            osc.connect(chimeGain);
+            chimeGain.connect(masterGain);
+            osc.start();
+            osc.stop(audioCtx.currentTime + 0.85);
+
+            // Disconnected 팝업이 뜨는 순간(2.6초 후) 마스터 볼륨을 0으로 즉시 차단해 완전한 정적 연출
+            setTimeout(() => {
+                if (masterGain) {
+                    masterGain.gain.setValueAtTime(0, audioCtx.currentTime);
+                }
+            }, 2600);
+        }
+
+        const keys = {};
+        document.addEventListener("keydown", (e) => {
+            initHorrorAudio();
+            keys[e.key] = true;
+            if (e.key.startsWith("Arrow") || e.code === "Space") e.preventDefault();
+        });
+        document.addEventListener("keyup", (e) => {
+            keys[e.key] = false;
+        });
+        document.addEventListener("click", initHorrorAudio);
+
+        document.getElementById("leave-btn").addEventListener("click", () => {
+            window.location.href = NEXT_PAGE;
+        });
+
+        function update() {
+            frameTick++;
+
+            if (phase < 2) {
+                let nextX = player.x;
+                let nextY = player.y;
+
+                if (keys["ArrowLeft"]) nextX -= player.speed;
+                if (keys["ArrowRight"]) nextX += player.speed;
+                if (keys["ArrowUp"]) nextY -= player.speed * 0.85;
+                if (keys["ArrowDown"]) nextY += player.speed * 0.85;
+
+                nextX = Math.max(40, Math.min(SHRINE_X + 60, nextX));
+                nextY = Math.max(BRIDGE_TOP + 6, Math.min(BRIDGE_TOP + BRIDGE_HEIGHT - player.height - 6, nextY));
+
+                player.x = nextX;
+                player.y = nextY;
+            }
+
+            const targetCamX = player.x - 190;
+            cameraX = Math.max(0, Math.min(targetCamX, WORLD_WIDTH - canvas.width));
+
+            for (let w of warnings) {
+                if (!w.triggered && player.x >= w.x) {
+                    w.triggered = true;
+                    fullText = w.text;
+                    visibleChars = 0;
+                    typeCounter = 0;
+                    textHoldTimer = 180;
+                }
+            }
+
+            if (fullText) {
+                if (visibleChars < fullText.length) {
+                    typeCounter++;
+                    if (typeCounter % 8 === 0) {
+                        visibleChars++;
+                        playTypeTick();
+                    }
+                } else if (textHoldTimer > 0) {
+                    textHoldTimer--;
+                } else {
+                    fullText = "";
+                }
+            }
+
+            if (phase === 0 && player.x >= SHRINE_X - 180) {
+                phase = 1;
+            }
+
+            if (phase === 1) {
+                shrineLightAlpha = Math.max(0, shrineLightAlpha - 0.015);
+                if (!swordTaken && Math.abs(player.x - (SHRINE_X + 35)) < 26) {
+                    swordTaken = true;
+                    phase = 2;
+                    playArtifactImpact();
+
+                    setTimeout(() => {
+                        document.getElementById("badge-toast").style.display = "block";
+                    }, 500);
+
+                    setTimeout(() => {
+                        document.getElementById("badge-toast").style.display = "none";
+                        document.getElementById("fake-disconnect").style.display = "block";
+                    }, 2600);
+                }
+            }
+
+            if (phase === 2) {
+                screenBlackout = Math.min(1, screenBlackout + 0.025);
+            }
+        }
+
+        function drawAbyssAndBridge() {
+            for (let eye of abyssEyes) {
+                const screenX = eye.x - cameraX;
+                if (screenX < -50 || screenX > canvas.width + 50) continue;
+
+                const dist = Math.abs(player.x - eye.x);
+                if (dist < 320) {
+                    const alpha = (1 - dist / 320) * 0.35;
+                    ctx.fillStyle = `rgba(200, 220, 255, ${alpha})`;
+                    ctx.beginPath();
+                    ctx.arc(screenX, eye.y, eye.size, 0, Math.PI * 2);
+                    ctx.arc(screenX + 14, eye.y, eye.size, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+            }
+
+            const startX = -cameraX;
+            const bridgeEnd = SHRINE_X + 110 - cameraX;
+
+            ctx.fillStyle = "#0b0d12";
+            ctx.fillRect(startX, BRIDGE_TOP, SHRINE_X + 110, BRIDGE_HEIGHT);
+
+            ctx.strokeStyle = "#161a24";
+            ctx.lineWidth = 1;
+            for (let x = 40; x < SHRINE_X + 110; x += 45) {
+                const drawX = x - cameraX;
+                if (drawX < -50 || drawX > canvas.width + 50) continue;
+                ctx.beginPath();
+                ctx.moveTo(drawX, BRIDGE_TOP);
+                ctx.lineTo(drawX, BRIDGE_TOP + BRIDGE_HEIGHT);
+                ctx.stroke();
+            }
+
+            ctx.strokeStyle = "#262b38";
+            ctx.beginPath();
+            ctx.moveTo(startX, BRIDGE_TOP);
+            ctx.lineTo(bridgeEnd, BRIDGE_TOP);
+            ctx.moveTo(startX, BRIDGE_TOP + BRIDGE_HEIGHT);
+            ctx.lineTo(bridgeEnd, BRIDGE_TOP + BRIDGE_HEIGHT);
+            ctx.stroke();
+        }
+
+        function drawShrineAndArtifact() {
+            const gateX = SHRINE_X - cameraX;
+            if (gateX > canvas.width + 250) return;
+
+            const centerY = BRIDGE_TOP + BRIDGE_HEIGHT / 2;
+
+            if (shrineLightAlpha > 0) {
+                ctx.save();
+                ctx.globalAlpha = shrineLightAlpha;
+
+                const glow = ctx.createRadialGradient(gateX + 40, centerY, 10, gateX + 40, centerY, 240);
+                glow.addColorStop(0, "rgba(255, 255, 255, 0.95)");
+                glow.addColorStop(0.35, "rgba(170, 210, 255, 0.35)");
+                glow.addColorStop(1, "rgba(0, 0, 0, 0)");
+                ctx.fillStyle = glow;
+                ctx.fillRect(gateX - 200, centerY - 240, 480, 480);
+
+                ctx.fillStyle = "#ffffff";
+                ctx.fillRect(gateX + 12, centerY - 52, 56, 104);
+                ctx.restore();
+            }
+
+            ctx.fillStyle = "#08090c";
+            ctx.strokeStyle = "#2b3545";
+            ctx.fillRect(gateX, centerY - 60, 14, 120);
+            ctx.strokeRect(gateX, centerY - 60, 14, 120);
+
+            ctx.fillRect(gateX + 66, centerY - 60, 14, 120);
+            ctx.strokeRect(gateX + 66, centerY - 60, 14, 120);
+
+            if (phase >= 1 && !swordTaken) {
+                const swordX = gateX + 40;
+                const floatY = centerY + Math.sin(frameTick * 0.08) * 4;
+
+                ctx.save();
+                ctx.strokeStyle = "#ffffff";
+                ctx.fillStyle = "#ffffff";
+                ctx.shadowColor = "#ffffff";
+                ctx.shadowBlur = 14;
+
+                ctx.beginPath();
+                ctx.moveTo(swordX, floatY - 26);
+                ctx.lineTo(swordX - 4, floatY + 10);
+                ctx.lineTo(swordX + 4, floatY + 10);
+                ctx.closePath();
+                ctx.fill();
+
+                ctx.fillRect(swordX - 11, floatY + 10, 22, 3);
+                ctx.fillRect(swordX - 2, floatY + 13, 4, 11);
+                ctx.restore();
+            }
+        }
+
+        function drawPlayer() {
+            if (swordTaken) return;
+            const drawX = player.x - cameraX;
+
+            const proximity = Math.max(0, (player.x - (SHRINE_X - 1100)) / 1000);
+            const shakeX = phase === 0 ? (Math.random() - 0.5) * proximity * 1.8 : 0;
+
+            ctx.fillStyle = "#c9d6e8";
+            ctx.fillRect(drawX + shakeX, player.y, player.width, player.height);
+
+            ctx.fillStyle = "#000000";
+            ctx.fillRect(drawX + 5 + shakeX, player.y + 7, 4, 4);
+            ctx.fillRect(drawX + 15 + shakeX, player.y + 7, 4, 4);
+        }
+
+        function drawTypewriterSubtitle() {
+            if (!fullText) return;
+
+            const currentStr = fullText.slice(0, visibleChars);
+            ctx.save();
+            ctx.fillStyle = "#ffffff";
+            ctx.font = "20px 'IM Fell English', 'Malgun Gothic', serif";
+            ctx.textAlign = "center";
+            ctx.shadowColor = "rgba(0, 0, 0, 1)";
+            ctx.shadowBlur = 10;
+            ctx.fillText(currentStr, canvas.width / 2, 415);
+            ctx.restore();
+        }
+
+        function drawAtmosphere() {
+            const grad = ctx.createRadialGradient(320, 240, 120, 320, 240, 360);
+            grad.addColorStop(0, "rgba(0, 0, 0, 0)");
+            grad.addColorStop(1, "rgba(0, 0, 0, 0.88)");
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            if (screenBlackout > 0) {
+                ctx.fillStyle = `rgba(0, 0, 0, ${screenBlackout})`;
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+            }
+        }
+
+        function loop() {
+            update();
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            drawAbyssAndBridge();
+            drawShrineAndArtifact();
+            drawPlayer();
+            drawAtmosphere();
+            drawTypewriterSubtitle();
+
+            requestAnimationFrame(loop);
+        }
+
+        loop();
+    </script>
+</body>
+
+</html>

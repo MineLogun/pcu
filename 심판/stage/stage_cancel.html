@@ -1,0 +1,672 @@
+<!DOCTYPE html>
+<html lang="ko">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IM+Fell+English&display=swap">
+    <title>RPG 이동 - 보석 찾기 퀘스트 II</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            user-select: none;
+        }
+
+        body {
+            margin: 0;
+            height: 100vh;
+            background-color: #808080;
+            font-family: Arial, sans-serif;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            overflow: hidden;
+            transition: background-color 1.5s ease, color 1.5s ease;
+        }
+
+        /* 오염이 진행되면 페이지 전체 배경이 어두워짐 */
+        body.corrupted {
+            background-color: #050505;
+            color: #7a0000;
+        }
+
+        h1 {
+            margin: 0 0 6px 0;
+            transition: letter-spacing 1s ease;
+        }
+
+        body.corrupted h1 {
+            font-family: 'IM Fell English', serif;
+            letter-spacing: 5px;
+            color: #990000;
+        }
+
+        p#controls-hint {
+            margin: 0 0 12px 0;
+            font-size: 14px;
+        }
+
+        #game-wrapper {
+            position: relative;
+            width: 640px;
+            height: 480px;
+        }
+
+        canvas {
+            border: 2px solid black;
+            display: block;
+            background-color: #000;
+        }
+
+        body.corrupted canvas {
+            border-color: #3d0000;
+            box-shadow: 0 0 30px rgba(150, 0, 0, 0.25);
+        }
+
+        /* 가짜 로블록스/시스템 연결 끊김(Disconnected) 모달 창 */
+        #fake-disconnect {
+            display: none;
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 400px;
+            background-color: #232527;
+            color: #ffffff;
+            border-radius: 6px;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.9);
+            font-family: 'Segoe UI', Arial, sans-serif;
+            text-align: center;
+            z-index: 50;
+            overflow: hidden;
+        }
+
+        #fake-disconnect .modal-header {
+            padding: 14px;
+            font-size: 18px;
+            font-weight: bold;
+            border-bottom: 1px solid #393b3d;
+        }
+
+        #fake-disconnect .modal-body {
+            padding: 20px 18px;
+            font-size: 14px;
+            color: #bdbebe;
+            line-height: 1.6;
+        }
+
+        #fake-disconnect .binary-code {
+            display: block;
+            margin-top: 10px;
+            font-family: monospace;
+            font-size: 11px;
+            color: #ff3333;
+            letter-spacing: 1px;
+        }
+
+        #fake-disconnect .modal-footer {
+            padding: 12px;
+            background-color: #191b1d;
+        }
+
+        #fake-disconnect button {
+            background-color: #ffffff;
+            color: #191b1d;
+            border: none;
+            border-radius: 4px;
+            padding: 8px 36px;
+            font-size: 14px;
+            font-weight: bold;
+            cursor: pointer;
+        }
+
+        #fake-disconnect button:hover {
+            background-color: #d4d4d4;
+        }
+
+        h3.back {
+            margin-top: 14px;
+        }
+
+        h3.back a {
+            text-decoration: none;
+            color: inherit;
+        }
+    </style>
+</head>
+
+<body oncontextmenu="return false;">
+    <h1 id="stage-title">RPG 보석 찾기 - 구역 II</h1>
+    <p id="controls-hint">방향키: 이동 / NPC 및 문 근처에서 Space: 상호작용 / R: 다시 시작</p>
+
+    <div id="game-wrapper">
+        <canvas id="gameCanvas" width="640" height="480"></canvas>
+
+        <!-- 가짜 연결 끊김 팝업 -->
+        <div id="fake-disconnect">
+            <div class="modal-header">Disconnected</div>
+            <div class="modal-body">
+                You were kicked from this experience: Unexpected client behavior.<br>
+                (Error Code: 268 - SOUL LINK SEVERED)
+                <span class="binary-code">01001000 01000101 00100000 01010011 01000101 01000101 01010011</span>
+            </div>
+            <div class="modal-footer">
+                <button onclick="location.reload()">Reconnect</button>
+            </div>
+        </div>
+    </div>
+
+    <h3 class="back"><a id="back-link" href="/Lobby.html">돌아가기</a></h3>
+
+    <script>
+        const canvas = document.getElementById("gameCanvas");
+        const ctx = canvas.getContext("2d");
+        const tileSize = 40;
+
+        // 연출용 이미지 미리 로드 (파일이 없어도 에러 없이 도형 대체)
+        const watcherImg = new Image();
+        watcherImg.src = "watch/YEE.jpg";
+
+        const glitchImg = new Image();
+        glitchImg.src = "";
+
+        // 게임 상태 변수
+        let gameClear = false;
+        let readyToClear = false;
+        let isGameOver = false;
+        let isDialogOpen = false;
+        let message = "";
+        let subMessage = "";
+        let gemCount = 0;
+        let frameTick = 0;
+
+        // 오염 단계 (0: 정상 밝은 RPG -> 1: 정적 및 잿빛 탈색 -> 2: 감시자 출현 및 UI 붕괴)
+        let corruptionLevel = 0;
+        let glitchFlashTimer = 0; // 0보다 크면 화면에 0.25초 환각 컷인 출력
+
+        // 0: 길, 1: 벽, 2: 물(감속), 3: 용암(즉사), 4: 탈출구
+        const map = [
+            [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+            [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 3, 0, 0, 1],
+            [1, 0, 0, 0, 0, 1, 0, 3, 0, 1, 1, 0, 0, 0, 0, 1],
+            [1, 0, 0, 0, 0, 0, 0, 3, 0, 1, 0, 0, 0, 3, 0, 1],
+            [1, 1, 1, 0, 1, 1, 0, 0, 0, 1, 0, 2, 2, 0, 0, 1],
+            [1, 0, 0, 0, 1, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 1],
+            [1, 0, 3, 0, 1, 0, 3, 3, 0, 1, 1, 1, 0, 3, 0, 1],
+            [1, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+            [1, 0, 0, 0, 1, 0, 0, 2, 0, 0, 3, 0, 0, 0, 4, 1],
+            [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+        ];
+
+        // NPC (오염 전에는 평범한 안내원, 오염 후에는 돌로 굳은 석상으로 변함)
+        const npc = {
+            x: 160,
+            y: 120,
+            width: 30,
+            height: 30,
+            normalText: "모험가님! 보석 3개를 모아 남동쪽 문으로 가세요.",
+            corruptedText: "• (차갑게 굳어버린 돌 조각상이다. 눈동자가 파여 있다.)"
+        };
+
+        // 벽 뒤에서 훔쳐보는 감시자(Watcher) 좌표
+        const watchers = [
+            { x: 380, y: 120, opacity: 0, triggered: false },
+            { x: 180, y: 260, opacity: 0, triggered: false },
+            { x: 500, y: 240, opacity: 0, triggered: false }
+        ];
+
+        const player = { x: 60, y: 60, width: 30, height: 30, speed: 4 };
+
+        const gems = [
+            { x: 60, y: 340, taken: false },
+            { x: 300, y: 60, taken: false },
+            { x: 580, y: 60, taken: false }
+        ];
+
+        const keys = {};
+
+        document.addEventListener("keydown", function (event) {
+            keys[event.key] = true;
+
+            if (event.key.startsWith("Arrow") || event.code === "Space") {
+                event.preventDefault();
+            }
+            if (event.repeat) return;
+
+            if (event.code === "Space") handleInteract();
+            if (event.key === "r" || event.key === "R") location.reload();
+        });
+
+        document.addEventListener("keyup", function (event) {
+            keys[event.key] = false;
+        });
+
+        // 0.25초 짧은 환각 컷인 발동
+        function triggerGlitchFlash(frames = 15) {
+            glitchFlashTimer = frames;
+        }
+
+        // 오염 단계 상승 처리
+        function escalateCorruption(newLevel) {
+            if (newLevel <= corruptionLevel) return;
+            corruptionLevel = newLevel;
+            triggerGlitchFlash(18);
+
+            if (corruptionLevel >= 1) {
+                document.body.classList.add("corrupted");
+                document.title = "W A S T E L A N D";
+                document.getElementById("stage-title").innerText = "VI. WASTELAND";
+                document.getElementById("controls-hint").innerText = "무언가가 지켜보고 있다.";
+                document.getElementById("back-link").innerText = "돌아갈 수 없다";
+            }
+            if (corruptionLevel >= 2) {
+                document.title = "01010111 01000001 01010100 01000011 01001000";
+                watchers.forEach(w => w.opacity = 0.85);
+            }
+        }
+
+        function drawMap() {
+            ctx.save();
+            // 오염 1단계 이상부터 세계의 색채가 잿빛으로 탈색됨
+            if (corruptionLevel === 1) {
+                ctx.filter = "grayscale(85%) brightness(0.75)";
+            } else if (corruptionLevel >= 2) {
+                ctx.filter = "grayscale(100%) contrast(1.3) brightness(0.55)";
+            }
+
+            for (let row = 0; row < map.length; row++) {
+                for (let col = 0; col < map[row].length; col++) {
+                    const tile = map[row][col];
+                    if (tile === 0) ctx.fillStyle = "lime";
+                    if (tile === 1) ctx.fillStyle = "brown";
+                    if (tile === 2) ctx.fillStyle = "#3498db";
+                    if (tile === 3) ctx.fillStyle = "red";
+                    if (tile === 4) ctx.fillStyle = "black";
+                    ctx.fillRect(col * tileSize, row * tileSize, tileSize, tileSize);
+                    ctx.strokeStyle = "#777";
+                    ctx.strokeRect(col * tileSize, row * tileSize, tileSize, tileSize);
+                }
+            }
+            ctx.restore();
+        }
+
+        function drawNPC() {
+            ctx.save();
+            if (corruptionLevel === 0) {
+                // 정상 NPC (파란 옷 + 웃는 표정)
+                ctx.fillStyle = "#2980b9";
+                ctx.fillRect(npc.x, npc.y, npc.width, npc.height);
+                ctx.fillStyle = "white";
+                ctx.fillRect(npc.x + 6, npc.y + 8, 5, 5);
+                ctx.fillRect(npc.x + 19, npc.y + 8, 5, 5);
+            } else {
+                // 오염 후: 회색 석상으로 굳어버림
+                ctx.fillStyle = "#555555";
+                ctx.fillRect(npc.x, npc.y, npc.width, npc.height);
+                ctx.fillStyle = "#111111";
+                ctx.fillRect(npc.x + 6, npc.y + 8, 5, 7);
+                ctx.fillRect(npc.x + 19, npc.y + 8, 5, 7);
+            }
+            ctx.restore();
+        }
+
+        // 벽 뒤에서 훔쳐보다가 가까이 가면 스르륵 사라지는 감시자(Watcher)
+        function updateAndDrawWatchers() {
+            if (corruptionLevel < 2) return;
+
+            const px = player.x + player.width / 2;
+            const py = player.y + player.height / 2;
+
+            for (let w of watchers) {
+                if (w.opacity <= 0) continue;
+
+                const dist = Math.hypot(px - w.x, py - w.y);
+                // 플레이어가 110px 안으로 다가오면 서서히 투명해지며 소멸
+                if (dist < 110) {
+                    w.triggered = true;
+                }
+                if (w.triggered) {
+                    w.opacity = Math.max(0, w.opacity - 0.03);
+                }
+
+                ctx.save();
+                ctx.globalAlpha = w.opacity;
+                ctx.globalCompositeOperation = "lighten";
+                if (watcherImg.complete && watcherImg.naturalWidth > 0) {
+                    ctx.drawImage(watcherImg, w.x - 45, w.y - 25, 90, 50);
+                } else {
+                    // 이미지 로딩 전 대체 붉은 눈빛
+                    ctx.fillStyle = "#ff0000";
+                    ctx.beginPath();
+                    ctx.arc(w.x, w.y, 10, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+                ctx.restore();
+            }
+        }
+
+        function drawPlayer() {
+            ctx.fillStyle = corruptionLevel >= 2 ? "#8a0000" : "red";
+            ctx.fillRect(player.x, player.y, player.width, player.height);
+            ctx.fillStyle = "white";
+            ctx.fillRect(player.x + 6, player.y + 8, 5, 5);
+            ctx.fillRect(player.x + 20, player.y + 8, 5, 5);
+        }
+
+        function getTileAt(x, y) {
+            const col = Math.floor(x / tileSize);
+            const row = Math.floor(y / tileSize);
+            if (row < 0 || row >= map.length || col < 0 || col >= map[0].length) return 1;
+            return map[row][col];
+        }
+
+        function movePlayer() {
+            if (isDialogOpen || gameClear || isGameOver) return;
+
+            const centerTile = getTileAt(player.x + player.width / 2, player.y + player.height / 2);
+            const currentSpeed = centerTile === 2 ? player.speed * 0.55 : player.speed;
+
+            let nextX = player.x;
+            let nextY = player.y;
+
+            if (keys["ArrowLeft"]) nextX -= currentSpeed;
+            if (keys["ArrowRight"]) nextX += currentSpeed;
+            if (keys["ArrowUp"]) nextY -= currentSpeed;
+            if (keys["ArrowDown"]) nextY += currentSpeed;
+
+            if (!isWall(nextX, player.y)) player.x = nextX;
+            if (!isWall(player.x, nextY)) player.y = nextY;
+        }
+
+        function isWall(x, y) {
+            const left = Math.floor(x / tileSize);
+            const right = Math.floor((x + player.width - 1) / tileSize);
+            const top = Math.floor(y / tileSize);
+            const bottom = Math.floor((y + player.height - 1) / tileSize);
+
+            if (left < 0 || right >= map[0].length || !map[top] || !map[bottom]) return true;
+
+            return map[top][left] === 1
+                || map[top][right] === 1
+                || map[bottom][left] === 1
+                || map[bottom][right] === 1;
+        }
+
+        function checkLava() {
+            if (gameClear || isGameOver) return;
+
+            const left = Math.floor((player.x + 4) / tileSize);
+            const right = Math.floor((player.x + player.width - 5) / tileSize);
+            const top = Math.floor((player.y + 4) / tileSize);
+            const bottom = Math.floor((player.y + player.height - 5) / tileSize);
+
+            if (map[top][left] === 3 || map[top][right] === 3 ||
+                map[bottom][left] === 3 || map[bottom][right] === 3) {
+                isGameOver = true;
+                // 오염 상태에서 사망하면 가짜 Disconnected 팝업 출력
+                if (corruptionLevel >= 1) {
+                    triggerGlitchFlash(20);
+                    setTimeout(() => {
+                        document.getElementById("fake-disconnect").style.display = "block";
+                    }, 350);
+                }
+            }
+        }
+
+        function drawGems() {
+            for (let gem of gems) {
+                if (gem.taken) continue;
+                ctx.fillStyle = corruptionLevel >= 1 ? "#b30000" : "gold";
+                ctx.fillRect(gem.x - 10, gem.y - 10, 20, 20);
+            }
+        }
+
+        function checkGems() {
+            if (isDialogOpen || gameClear || isGameOver) return;
+
+            for (let gem of gems) {
+                const dx = player.x + player.width / 2 - gem.x;
+                const dy = player.y + player.height / 2 - gem.y;
+                const distance = Math.sqrt(dx * dx + dy * dy);
+
+                if (!gem.taken && distance < 25) {
+                    gem.taken = true;
+                    gemCount++;
+
+                    // 보석 획득 개수에 따라 세계가 단계적으로 오염됨
+                    if (gemCount === 1) {
+                        escalateCorruption(1);
+                    } else if (gemCount === 2) {
+                        escalateCorruption(2);
+                    } else if (gemCount === 3) {
+                        triggerGlitchFlash(25);
+                    }
+                }
+            }
+        }
+
+        // 오염 2단계 이후 화면 가장자리 안개 장막
+        function drawFog() {
+            if (corruptionLevel < 2 || gameClear || isGameOver) return;
+
+            const px = player.x + player.width / 2;
+            const py = player.y + player.height / 2;
+            const gradient = ctx.createRadialGradient(px, py, 55, px, py, 210);
+            gradient.addColorStop(0, "rgba(0, 0, 0, 0)");
+            gradient.addColorStop(1, "rgba(0, 0, 0, 0.88)");
+
+            ctx.fillStyle = gradient;
+            ctx.fillRect(0, 0, 640, 400);
+        }
+
+        function drawInfo() {
+            ctx.fillStyle = corruptionLevel === 0 ? "white" : "#0a0a0a";
+            ctx.fillRect(0, 400, 640, 80);
+
+            if (corruptionLevel === 0) {
+                ctx.fillStyle = "black";
+                ctx.font = "14px Arial";
+                ctx.fillText("보석: " + gemCount + "/3", 20, 435);
+                ctx.fillText("보석을 모두 모아 탈출구로 가라", 170, 435);
+                ctx.fillText("방향키 이동 / Space 대화 / R 재시작", 20, 465);
+            } else {
+                // UI 텍스트 부식 연출
+                ctx.fillStyle = "#b30000";
+                ctx.font = "15px 'IM Fell English', 'Malgun Gothic', serif";
+                const countLabel = corruptionLevel >= 2 ? "FR4GM3NTS: " + gemCount + "/?" : "보석: " + gemCount + "/3";
+                ctx.fillText(countLabel, 20, 435);
+
+                let goal = gemCount === 3 ? "문이 열렸다. 더 이상 머물지 마라." : "돌아가기엔 이미 늦었다.";
+                if (gameClear) goal = "연명했다. (Space: 다음 기록으로)";
+                if (isGameOver) goal = "연결이 끊어졌다.";
+                ctx.fillText(goal, 185, 435);
+
+                ctx.fillStyle = "#444444";
+                ctx.font = "12px monospace";
+                ctx.fillText(corruptionLevel >= 2 ? "DO NOT LOOK BEHIND YOU" : "방향키 이동 / Space 상호작용 / R 재시작", 20, 465);
+            }
+        }
+
+        function getNearEscape() {
+            const px = player.x + player.width / 2;
+            const py = player.y + player.height / 2;
+            for (let row = 0; row < map.length; row++) {
+                for (let col = 0; col < map[row].length; col++) {
+                    if (map[row][col] === 4) {
+                        const ex = col * tileSize + tileSize / 2;
+                        const ey = row * tileSize + tileSize / 2;
+                        if (Math.hypot(px - ex, py - ey) < 65) {
+                            return { x: col * tileSize, y: row * tileSize };
+                        }
+                    }
+                }
+            }
+            return null;
+        }
+
+        function isNearNPC() {
+            const px = player.x + player.width / 2;
+            const py = player.y + player.height / 2;
+            const nx = npc.x + npc.width / 2;
+            const ny = npc.y + npc.height / 2;
+            return Math.hypot(px - nx, py - ny) < 55;
+        }
+
+        function drawPrompts() {
+            if (gameClear || isGameOver || isDialogOpen) return;
+
+            ctx.font = "bold 13px Arial";
+            ctx.fillStyle = corruptionLevel === 0 ? "black" : "#ff1a1a";
+
+            if (isNearNPC()) {
+                ctx.fillText("Space", npc.x - 4, npc.y - 8);
+            }
+            const nearEsc = getNearEscape();
+            if (nearEsc) {
+                ctx.fillText("Space", nearEsc.x, nearEsc.y - 8);
+            }
+        }
+
+        function handleInteract() {
+            if (isGameOver) return;
+
+            // 3단계: 클리어 화면에서 Space 누르면 다음 스테이지 이동
+            if (gameClear) {
+                window.location.href = "stage_6.html";
+                return;
+            }
+
+            // 2단계: 대화창 닫기
+            if (isDialogOpen) {
+                isDialogOpen = false;
+                if (readyToClear) {
+                    gameClear = true;
+                    readyToClear = false;
+                }
+                return;
+            }
+
+            // 1단계-A: NPC 대화
+            if (isNearNPC()) {
+                message = corruptionLevel === 0 ? npc.normalText : npc.corruptedText;
+                subMessage = "Space: 닫기";
+                isDialogOpen = true;
+                if (corruptionLevel >= 1) triggerGlitchFlash(10);
+                return;
+            }
+
+            // 1단계-B: 탈출구 상호작용
+            if (getNearEscape()) {
+                if (gemCount === 3) {
+                    message = "탈출구가 열렸다. ...하지만 바깥도 안전할까?";
+                    subMessage = "Space: 계속하기";
+                    readyToClear = true;
+                } else {
+                    message = "문이 잠겨있다. 보석이 " + (3 - gemCount) + "개 더 필요하다.";
+                    subMessage = "Space: 닫기";
+                }
+                isDialogOpen = true;
+            }
+        }
+
+        function showDialog() {
+            if (!isDialogOpen) return;
+            ctx.fillStyle = "black";
+            ctx.fillRect(40, 315, 560, 95);
+            if (corruptionLevel >= 1) {
+                ctx.strokeStyle = "#8a0000";
+                ctx.strokeRect(40, 315, 560, 95);
+            }
+
+            ctx.fillStyle = corruptionLevel >= 1 ? "#ff4d4d" : "white";
+            ctx.font = "17px Arial";
+            ctx.fillText(message, 60, 355);
+
+            ctx.fillStyle = "#888888";
+            ctx.font = "14px Arial";
+            ctx.fillText(subMessage, 60, 390);
+        }
+
+        // 0.25초 환각 컷인 렌더링
+        function drawGlitchFlash() {
+            if (glitchFlashTimer <= 0) return;
+            glitchFlashTimer--;
+
+            ctx.fillStyle = "#1a0000";
+            ctx.fillRect(0, 0, 640, 480);
+
+            if (glitchImg.complete && glitchImg.naturalWidth > 0) {
+                ctx.save();
+                ctx.globalCompositeOperation = "lighten";
+                ctx.filter = "contrast(1.8) sepia(1) hue-rotate(-50deg) saturate(6)";
+                ctx.drawImage(glitchImg, 140, -60, 360, 640);
+                ctx.restore();
+            }
+
+            ctx.fillStyle = "#ff0000";
+            ctx.font = "bold 36px 'IM Fell English', serif";
+            ctx.textAlign = "center";
+            ctx.fillText("H E   I S   W A T C H I N G", 320, 245);
+            ctx.textAlign = "left";
+        }
+
+        function drawGameClear() {
+            if (!gameClear) return;
+            ctx.fillStyle = "rgba(0, 0, 0, 0.85)";
+            ctx.fillRect(0, 0, 640, 400);
+
+            ctx.fillStyle = "#b30000";
+            ctx.font = "bold 38px 'IM Fell English', 'Malgun Gothic', serif";
+            ctx.textAlign = "center";
+            ctx.fillText("연명했다..", 320, 190);
+
+            ctx.fillStyle = "#888888";
+            ctx.font = "16px Arial";
+            ctx.fillText("Space: 다음 기록으로  /  R: 재시작", 320, 235);
+            ctx.textAlign = "left";
+        }
+
+        function gameOver() {
+            if (!isGameOver || corruptionLevel >= 1) return; // 오염 상태에선 가짜 Disconnected 팝업으로 대체
+            ctx.fillStyle = "rgba(0, 0, 0, 0.75)";
+            ctx.fillRect(0, 0, 640, 400);
+
+            ctx.fillStyle = "red";
+            ctx.font = "bold 40px Arial";
+            ctx.textAlign = "center";
+            ctx.fillText("사망했다.", 320, 190);
+
+            ctx.fillStyle = "white";
+            ctx.font = "18px Arial";
+            ctx.fillText("무능하군. (R키로 재시작)", 320, 235);
+            ctx.textAlign = "left";
+        }
+
+        function gameLoop() {
+            frameTick++;
+            movePlayer();
+            checkGems();
+            checkLava();
+
+            drawMap();
+            drawNPC();
+            drawGems();
+            drawPlayer();
+            updateAndDrawWatchers();
+            drawFog();
+            drawPrompts();
+            drawInfo();
+            showDialog();
+            drawGameClear();
+            gameOver();
+            drawGlitchFlash(); // 최상단 0.25초 환각 연출
+
+            requestAnimationFrame(gameLoop);
+        }
+
+        gameLoop();
+    </script>
+</body>
+
+</html>

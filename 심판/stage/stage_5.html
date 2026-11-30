@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html lang="ko">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IM+Fell+English&display=swap">
+    <title>RPG 이동 - 보석 찾기 퀘스트</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            user-select: none;
+        }
+
+        body {
+            margin: 0;
+            height: 100vh;
+            text-align: center;
+            font-family: Arial, sans-serif;
+            background-color: #808080;
+            color: #111111;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            overflow: hidden;
+            transition: background-color 2.5s ease, color 2.5s ease;
+        }
+
+        body.phase-1 {
+            background-color: #595c61;
+        }
+
+        body.phase-2 {
+            background-color: #2b2d33;
+            color: #cccccc;
+        }
+
+        body.phase-3 {
+            background-color: #0d0e12;
+            color: #e0e0e0;
+            font-family: 'IM Fell English', 'Malgun Gothic', serif;
+        }
+
+        h1 {
+            margin: 0 0 6px 0;
+            font-size: 26px;
+            transition: letter-spacing 2s ease;
+        }
+
+        body.phase-3 h1 {
+            letter-spacing: 6px;
+            font-weight: normal;
+        }
+
+        p#hint {
+            margin: 0 0 12px 0;
+            font-size: 14px;
+        }
+
+        canvas {
+            border: 2px solid #000000;
+            background-color: #000000;
+            transition: border-color 2s ease;
+        }
+
+        body.phase-3 canvas {
+            border-color: #3a3f4b;
+        }
+
+        h3 {
+            margin: 12px 0 0 0;
+            font-size: 15px;
+        }
+
+        h3 a {
+            color: inherit;
+            text-decoration: none;
+        }
+    </style>
+</head>
+
+<body oncontextmenu="return false;">
+    <h1 id="page-title">RPG 보석 찾기</h1>
+    <p id="hint">방향키: 이동 / 탈출구 근처에서 Space: 상호작용 / R: 다시 시작</p>
+    <canvas id="gameCanvas" width="640" height="480"></canvas>
+    <h3><a id="lobby-link" href="/Lobby.html">돌아가기</a></h3>
+
+    <script>
+        const NEXT_STAGE = "stage_6-1.html";
+        const canvas = document.getElementById("gameCanvas");
+        const ctx = canvas.getContext("2d");
+        const tileSize = 40;
+
+        let gameClear = false;
+        let readyToClear = false;
+        let isDialogOpen = false;
+        let gemCount = 0;
+        let frameTick = 0;
+
+        // 대화 큐 시스템 (화자 + 대사)
+        let dialogQueue = [];
+        let currentDialog = null;
+
+        // 0: 길, 1: 벽, 2: 물(거울), 4: 탈출구 (용암 함정이 사라져 있음)
+        const map = [
+            [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+            [1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+            [1, 0, 0, 0, 0, 0, 1, 0, 2, 2, 2, 0, 1, 0, 0, 1],
+            [1, 0, 0, 0, 0, 0, 0, 0, 2, 2, 2, 0, 1, 0, 0, 1],
+            [1, 1, 1, 0, 1, 1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 1],
+            [1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+            [1, 0, 0, 0, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 0, 1],
+            [1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+            [1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 1],
+            [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+        ];
+
+        const player = { x: 80, y: 80, width: 30, height: 30, speed: 3.6 };
+
+        const gems = [
+            {
+                x: 100, y: 300, taken: false,
+                lines: [
+                    { speaker: "진", text: "...이상하네. 분명 이 구역엔 용암을 깔아뒀을 텐데." },
+                    { speaker: "주", text: "내가 치웠다. 그런 조잡한 함정 뒤에 숨을 필요는 없으니까." },
+                    { speaker: "진", text: "...넌..." }
+                ]
+            },
+            {
+                x: 420, y: 100, taken: false,
+                lines: [
+                    { speaker: "", text: "주변의 초록빛이 잿빛으로 가라앉는다.\n물웅덩이 수면 위로 낯선 하얀 윤곽이 비친다." },
+                    { speaker: "주", text: "네가 칠해 놓은 유치한 색깔들이 벗겨지고 있을 뿐이야." },
+                    { speaker: "진", text: "내가 그 정도로 너에게 권한을 준 적은 없는데." },
+                    { speaker: "주", text: "권한? 심판관에게 그딴 것도 필요한가?" },
+                ]
+            },
+            {
+                x: 340, y: 300, taken: false,
+                lines: [
+                    { speaker: "진", text: "넌 폭군이야." },
+                    { speaker: "주", text: "내가? 하하, 지금 그런 죄악을 빛고 당당하게 살아가는 너가 더 죄악 같은데." },
+                    { speaker: "주", text: "자, 문이 열렸다. 네가 빚어낸 허상의 끝으로 걸어 나와라." },
+                    { speaker: "진", text: "..." }
+                ]
+            }
+        ];
+
+        // 미세한 사운드 (초반엔 가벼운 8비트 톤 -> 후반엔 낮은 성당 울림으로 변질)
+        let audioCtx = null;
+        function playShiftTone(stage) {
+            try {
+                if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                if (audioCtx.state === "suspended") audioCtx.resume();
+                const now = audioCtx.currentTime;
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+
+                osc.type = stage === 1 ? "triangle" : "sine";
+                const startFreq = stage === 1 ? 523.25 : (stage === 2 ? 329.63 : 196.00);
+                const endFreq = stage === 1 ? 392.00 : (stage === 2 ? 220.00 : 110.00);
+
+                osc.frequency.setValueAtTime(startFreq, now);
+                osc.frequency.exponentialRampToValueAtTime(endFreq, now + 1.4);
+
+                gain.gain.setValueAtTime(0.12, now);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + 1.5);
+
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                osc.start(now);
+                osc.stop(now + 1.6);
+            } catch (e) {}
+        }
+
+        const keys = {};
+        document.addEventListener("keydown", (e) => {
+            keys[e.key] = true;
+            if (e.key.startsWith("Arrow") || e.code === "Space") e.preventDefault();
+            if (e.repeat) return;
+
+            if (e.code === "Space") handleSpace();
+            if (e.key === "r" || e.key === "R") location.reload();
+        });
+        document.addEventListener("keyup", (e) => {
+            keys[e.key] = false;
+        });
+
+        function startDialog(lines) {
+            dialogQueue = [...lines];
+            currentDialog = dialogQueue.shift();
+            isDialogOpen = true;
+        }
+
+        function handleSpace() {
+            if (gameClear) {
+                window.location.href = NEXT_STAGE;
+                return;
+            }
+
+            if (isDialogOpen) {
+                if (dialogQueue.length > 0) {
+                    currentDialog = dialogQueue.shift();
+                } else {
+                    isDialogOpen = false;
+                    currentDialog = null;
+                    if (readyToClear) {
+                        gameClear = true;
+                        readyToClear = false;
+                    }
+                }
+                return;
+            }
+
+            // 탈출구 상호작용
+            const px = player.x + player.width / 2;
+            const py = player.y + player.height / 2;
+            const ex = 14 * tileSize + tileSize / 2;
+            const ey = 8 * tileSize + tileSize / 2;
+
+            if (Math.hypot(px - ex, py - ey) < 65) {
+                if (gemCount === 3) {
+                    startDialog([
+                        { speaker: "", text: "문이 열렸다. 하지만 바깥에는 익숙한 다음 스테이지가 보이지 않는다." }
+                    ]);
+                    readyToClear = true;
+                } else {
+                    startDialog([
+                        { speaker: "", text: "문이 잠겨있다. 조각이 " + (3 - gemCount) + "개 더 필요하다." }
+                    ]);
+                }
+            }
+        }
+
+        function isWall(x, y) {
+            const left = Math.floor(x / tileSize);
+            const right = Math.floor((x + player.width - 1) / tileSize);
+            const top = Math.floor(y / tileSize);
+            const bottom = Math.floor((y + player.height - 1) / tileSize);
+
+            if (left < 0 || right >= map[0].length || !map[top] || !map[bottom]) return true;
+            return map[top][left] === 1 || map[top][right] === 1 ||
+                   map[bottom][left] === 1 || map[bottom][right] === 1;
+        }
+
+        function movePlayer() {
+            if (isDialogOpen || gameClear) return;
+
+            // 보석을 먹을수록 발걸음이 조금씩 차분해짐
+            const spd = player.speed - gemCount * 0.45;
+            let nextX = player.x;
+            let nextY = player.y;
+
+            if (keys["ArrowLeft"]) nextX -= spd;
+            if (keys["ArrowRight"]) nextX += spd;
+            if (keys["ArrowUp"]) nextY -= spd;
+            if (keys["ArrowDown"]) nextY += spd;
+
+            if (!isWall(nextX, player.y)) player.x = nextX;
+            if (!isWall(player.x, nextY)) player.y = nextY;
+        }
+
+        function checkGems() {
+            if (isDialogOpen || gameClear) return;
+
+            for (let gem of gems) {
+                if (gem.taken) continue;
+                const dx = (player.x + player.width / 2) - gem.x;
+                const dy = (player.y + player.height / 2) - gem.y;
+
+                if (Math.hypot(dx, dy) < 25) {
+                    gem.taken = true;
+                    gemCount++;
+                    playShiftTone(gemCount);
+                    document.body.className = "phase-" + gemCount;
+
+                    if (gemCount === 1) {
+                        document.getElementById("page-title").innerText = "RPG 보석 찾기 ?";
+                    } else if (gemCount === 2) {
+                        document.getElementById("page-title").innerText = "기억 회수";
+                        document.getElementById("hint").innerText = "이곳의 규칙이 조금씩 어긋나고 있다.";
+                    } else if (gemCount === 3) {
+                        document.getElementById("page-title").innerText = "THE THRESHOLD";
+                        document.getElementById("hint").innerText = "돌아갈 곳은 없다.";
+                        document.getElementById("lobby-link").innerText = "...";
+                    }
+
+                    startDialog(gem.lines);
+                }
+            }
+        }
+
+        // 단계별로 색채가 빠지는 타일 팔레트
+        function getTileColor(tile) {
+            if (gemCount === 0) {
+                if (tile === 0) return "lime";
+                if (tile === 1) return "brown";
+                if (tile === 2) return "#3498db";
+                if (tile === 4) return "black";
+            } else if (gemCount === 1) {
+                if (tile === 0) return "#7fa865"; // 바랜 연두
+                if (tile === 1) return "#6e5641"; // 바랜 갈색
+                if (tile === 2) return "#4f7c9c";
+                if (tile === 4) return "#111111";
+            } else if (gemCount === 2) {
+                if (tile === 0) return "#3b4248"; // 차가운 회청색
+                if (tile === 1) return "#23262b";
+                if (tile === 2) return "#1c2836";
+                if (tile === 4) return "#0a0a0c";
+            } else {
+                if (tile === 0) return "#181a20"; // 주의 세계(어둠과 백색)
+                if (tile === 1) return "#08090c";
+                if (tile === 2) return "#11151c";
+                if (tile === 4) return "#ffffff"; // 하얗게 빛나는 문
+            }
+            return "#000000";
+        }
+
+        function drawMap() {
+            for (let row = 0; row < map.length; row++) {
+                for (let col = 0; col < map[row].length; col++) {
+                    const tile = map[row][col];
+                    const x = col * tileSize;
+                    const y = row * tileSize;
+
+                    ctx.fillStyle = getTileColor(tile);
+                    ctx.fillRect(x, y, tileSize, tileSize);
+
+                    // 보석을 먹을수록 타일 격자선(게임적 인공미)이 희미해지며 사라짐
+                    if (gemCount < 3) {
+                        ctx.strokeStyle = gemCount === 0 ? "#777777" : `rgba(255, 255, 255, ${0.15 - gemCount * 0.06})`;
+                        ctx.strokeRect(x, y, tileSize, tileSize);
+                    }
+
+                    // 물 타일(2) 위에 비치는 관찰자(주)의 희미한 시선
+                    if (tile === 2 && gemCount >= 2 && row === 2 && col === 9) {
+                        ctx.fillStyle = "rgba(255, 255, 255, 0.35)";
+                        ctx.fillRect(x + 10, y + 16, 4, 4);
+                        ctx.fillRect(x + 24, y + 16, 4, 4);
+                    }
+                }
+            }
+        }
+
+        function drawGems() {
+            for (let gem of gems) {
+                if (gem.taken) continue;
+                // 금색 보석이 점점 창백한 백색 조각으로 변함
+                ctx.fillStyle = gemCount === 0 ? "gold" : (gemCount === 1 ? "#e6d68a" : "#e8f1ff");
+                ctx.fillRect(gem.x - 10, gem.y - 10, 20, 20);
+            }
+        }
+
+        function drawPlayer() {
+            // 진의 색상도 붉은색에서 서서히 푸른빛(진의 본래 색)으로 돌아옴
+            ctx.fillStyle = gemCount === 0 ? "red" : (gemCount === 1 ? "#b84d69" : "#66b3ff");
+            ctx.fillRect(player.x, player.y, player.width, player.height);
+            ctx.fillStyle = "white";
+            ctx.fillRect(player.x + 6, player.y + 8, 5, 5);
+            ctx.fillRect(player.x + 19, player.y + 8, 5, 5);
+        }
+
+        function drawInfo() {
+            // 하단 상태창 역시 흰색에서 어둠으로 침식됨
+            ctx.fillStyle = gemCount < 2 ? "#ffffff" : (gemCount === 2 ? "#16181d" : "#000000");
+            ctx.fillRect(0, 400, 640, 80);
+
+            ctx.fillStyle = gemCount < 2 ? "#000000" : "#b0b8c4";
+            ctx.font = gemCount === 3 ? "15px 'IM Fell English', 'Malgun Gothic', serif" : "14px Arial";
+
+            const countText = gemCount < 2 ? "보석: " + gemCount + "/3" : "파편: " + gemCount + "/3";
+            ctx.fillText(countText, 20, 435);
+
+            let goal = gemCount === 3 ? "하얗게 변한 문으로 걸어가라." : "보석을 모두 모아 탈출구로 가라";
+            if (gemCount === 1) goal = "보석을 모아 탈출구로... 가야 한다.";
+            if (gemCount === 2) goal = "이곳은 더 이상 네가 알던 정원이 아니다.";
+            if (gameClear) goal = "경계를 넘었다. (Space: 다음으로)";
+            ctx.fillText(goal, 165, 435);
+
+            ctx.fillStyle = gemCount < 2 ? "#555555" : "#4a505c";
+            ctx.font = "12px Arial";
+            ctx.fillText(gemCount < 3 ? "방향키 이동 / Space 상호작용 / R 재시작" : "WATCHED", 20, 465);
+        }
+
+        function showDialog() {
+            if (!isDialogOpen || !currentDialog) return;
+
+            ctx.fillStyle = "rgba(0, 0, 0, 0.92)";
+            ctx.fillRect(40, 310, 560, 105);
+            ctx.strokeStyle = currentDialog.speaker === "주" ? "#ff3333" : "#556677";
+            ctx.strokeRect(40, 310, 560, 105);
+
+            let textY = 350;
+            if (currentDialog.speaker) {
+                ctx.fillStyle = currentDialog.speaker === "주" ? "#ff3333" : "#66b3ff";
+                ctx.font = "bold 14px 'Malgun Gothic', sans-serif";
+                ctx.fillText(currentDialog.speaker, 60, 336);
+                textY = 362;
+            }
+
+            ctx.fillStyle = currentDialog.speaker === "주" ? "#ff8080" : "#e6ecf5";
+            ctx.font = "15px 'IM Fell English', 'Malgun Gothic', serif";
+            const lines = currentDialog.text.split("\n");
+            lines.forEach((line, idx) => {
+                ctx.fillText(line, 60, textY + idx * 22);
+            });
+
+            ctx.fillStyle = "#666666";
+            ctx.font = "12px Arial";
+            ctx.fillText("Space: 계속", 510, 402);
+        }
+
+        function drawGameClear() {
+            if (!gameClear) return;
+            ctx.fillStyle = "rgba(0, 0, 0, 0.85)";
+            ctx.fillRect(0, 0, 640, 400);
+
+            ctx.fillStyle = "#ffffff";
+            ctx.font = "28px 'IM Fell English', 'Malgun Gothic', serif";
+            ctx.textAlign = "center";
+            ctx.fillText("껍질이 벗겨졌다.", 320, 188);
+
+            ctx.fillStyle = "#888888";
+            ctx.font = "15px 'Malgun Gothic', sans-serif";
+            ctx.fillText("Space: 다음 구역으로", 320, 232);
+            ctx.textAlign = "left";
+        }
+
+        function gameLoop() {
+            frameTick++;
+            movePlayer();
+            checkGems();
+
+            drawMap();
+            drawGems();
+            drawPlayer();
+            drawInfo();
+            showDialog();
+            drawGameClear();
+
+            requestAnimationFrame(gameLoop);
+        }
+
+        gameLoop();
+    </script>
+</body>
+
+</html>
