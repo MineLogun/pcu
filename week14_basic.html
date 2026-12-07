@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="ko">
+
+<head>
+    <meta charset="UTF-8">
+    <title>Phaser Mini Mario (Step 03)</title>
+    <script src="https://cdn.jsdelivr.net/npm/phaser@3.90.0/dist/phaser.min.js"></script>
+    <style>
+        body {
+            text-align: center;
+            font-family: Arial;
+        }
+    </style>
+</head>
+
+<body>
+
+    <h1>Phaser Mini Mario</h1>
+    <p>조작: ← / → 이동, Space 점프, R 다시 시작</p>
+
+    <script>
+        const config = {
+            type: Phaser.AUTO,
+            width: 700,
+            height: 400,
+            backgroundColor: "#87ceeb",
+            physics: {
+                default: "arcade",
+                arcade: {
+                    gravity: {y:900},
+                    debug: false
+                }
+            },
+            scene: {
+                create: create,
+                update: update
+            }
+        };
+        const game = new Phaser.Game(config);
+
+        let scene;
+        let score = 0;
+        let life = 3;
+        let gameOver = false;
+
+        const platfromData = [
+            {x:0, y:360, width: 700, height:40},
+            {x:140, y:290, width:120, height:20},
+            {x:320, y:230, width:120, height:20},
+            {x:500, y:170, width:120, height:20}
+        ];
+        let platfroms;
+
+        const coinData= [
+            {x: 180, y:250},
+            {x: 360, y:190},
+            {x: 540, y:130}
+        ];
+        let coins;
+
+        const goalData = {x:650, y:300, width:30, height:60};
+        let goal;
+        let goalFlag;
+
+        let player;
+        let cursors;
+        let spaceKey;
+        let infoText;
+
+        const enemyData = [
+            {x:250, y: 330, speed: 420, minX:100, maxX:360},
+            {x:350, y: 200, speed: 320, minX:320, maxX:440},
+            {x:450, y: 330, speed: 220, minX:320, maxX:440}
+        ];
+        let enemies;
+
+        const targetScore = coinData.length + (enemyData.length * 2);
+
+        function create(){
+            scene = this;
+            score = 0;
+            life = 3;
+            gameOver = false;
+
+            platfroms = this.physics.add.staticGroup();
+
+            for(let p of platfromData){
+                const rect = this.add.rectangle(p.x, p.y, p.width, p.height, 0xa0522d).setOrigin(0,0);
+                platfroms.add(rect);
+
+                rect.body.checkCollision.down = false;
+                rect.body.checkCollision.left = false;
+                rect.body.checkCollision.right = false;
+            }
+            coins = this.physics.add.staticGroup();
+
+            for(let c of coinData){
+                coins.add(this.add.circle(c.x, c.y, 10, 0xffd700)); 
+            }
+
+            goal = this.add.rectangle(goalData.x, goalData.y, goalData.width, goalData.height, 0x008000).setOrigin(0,0);
+            goalFlag = this.add.rectangle(goalData.x+5, goalData.y+10, 20, 15, 0xffffff).setOrigin(0,0);
+            this.physics.add.existing(goal, true);
+
+            goal.setVisible(false);
+            goalFlag.setVisible(false);
+            goal.body.enable = false;
+
+            const g = this.add.graphics();
+            g.fillStyle(0xff0000);
+            g.fillRect(0,0,35,45);
+            g.fillStyle(0x0000ff);
+            g.fillRect(0, 20, 35, 25);
+            g.fillStyle(0xffffff);
+            g.fillRect(7, 10, 6, 6);
+            g.fillRect(22, 10, 6, 6);
+            g.generateTexture("player", 35, 45);
+            g.destroy();
+
+            player = this.physics.add.sprite(50, 300, "player").setOrigin(0,0);
+            player.setCollideWorldBounds(true);
+            this.physics.world.setBoundsCollision(true, true, true, false);
+            this.physics.add.collider(player, platfroms);
+
+            cursors = this.input.keyboard.createCursorKeys();
+            spaceKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE);
+
+            infoText = this.add.text( 10, 10, "", {fontSize:"20px", color:"#000000"});
+            updateInfo();
+            this.physics.add.overlap(player, coins, collectCoin);
+            this.physics.add.overlap(player, goal, clearGame);
+
+            this.input.keyboard.once("keydown-R", () => this.scene.restart());
+
+            const e = this.add.graphics();
+            e.fillStyle(0x800080);
+            e.fillRect(0, 0, 35, 30);
+            e.fillStyle(0xffffff);
+            e.fillRect(7, 8, 6, 6);
+            e.fillRect(22, 8, 6, 6);
+            e.generateTexture("enemy", 35, 30);
+            e.destroy();
+
+            enemies = this.physics.add.group({allowGravity:false});
+            for(let d of enemyData){
+                const enemy = enemies.create(d.x, d.y, "enemy").setOrigin(0,0);
+                enemy.setData("minX", d.minX);
+                enemy.setData("maxX", d.maxX);
+                enemy.setVelocityX(d.speed);
+            }
+
+            this.physics.add.overlap(player, enemies, hitEnemy);
+        }
+
+        function update(){
+            if(gameOver) return;
+
+            if(cursors.left.isDown) {
+                player.setVelocityX(-300);
+            }
+            else if(cursors.right.isDown){
+                player.setVelocityX(300);
+            }
+            else { player.setVelocityX(0); }
+
+            if(Phaser.Input.Keyboard.JustDown(spaceKey) && player.body.onFloor()){
+                player.setVelocityY(-470);
+            }
+
+            enemies.getChildren().forEach(function(enemy){
+                if(enemy.x < enemy.getData("minX")){
+                    enemy.setVelocityX(Math.abs(enemy.body.velocity.x));
+                }
+                if(enemy.x + enemy.width > enemy.getData("maxX")){
+                    enemy.setVelocityX(-Math.abs(enemy.body.velocity.x));
+                }
+            });
+        }
+
+        function updateInfo(){
+            infoText.setText("점수: " + score + " / " + targetScore + "   생명: " + life);
+        }
+
+        function checkGoal(){
+            if(score >= targetScore){
+                goal.setVisible(true);
+                goalFlag.setVisible(true);
+                goal.body.enable = true;
+            }
+        }
+
+        function collectCoin(player, coin){
+            coin.destroy();
+            score++;
+            updateInfo();
+            checkGoal();
+        }
+
+        function clearGame(){
+            if(gameOver) return;
+
+            gameOver = true;
+            scene.physics.pause();
+            showMessage("게임 클리어!");
+        }
+
+        function showMessage(message){
+            scene.add.rectangle(0,0,700,400,0x000000,0.7).setOrigin(0,0);
+            scene.add.text(350, 180, message, {fontSize: "36px", color: "#ffffff", padding: {top:10} }).setOrigin(0.5);
+            scene.add.text(350, 230, "점수: " + score, {fontSize: "36px", color: "#ffffff" }).setOrigin(0.5);
+        }
+
+        function endGame(){
+            if(gameOver) return;
+
+            gameOver = true;
+            scene.physics.pause();
+            showMessage("게임 오버");
+        }
+
+        function hitEnemy(player, enemy){
+            const falling = player.body.velocity.y > 0;
+            const onHead = player.body.bottom - enemy.body.top < 15;
+
+            if(falling && onHead){
+                enemy.destroy();
+                player.setVelocityY(-300);
+                score += 2;
+                checkGoal(); 
+            }
+            else{
+                life--;
+                resetPlayer();
+                if(life <= 0){
+                    endGame();
+                }
+            }
+            updateInfo();
+        }
+
+        function resetPlayer(){
+            player.body.reset(50, 300);
+        }
+    </script>
+
+</body>
+
+</html>
